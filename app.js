@@ -8,27 +8,7 @@ document.querySelectorAll('.tabs button').forEach(btn => {
   });
 });
 
-// --- ЧЕК-ЛИСТ ---
-const CHECKLIST_RULES = {
-  forest: [
-    { id: 'water', text: 'Запас воды на 2 литра на человека' },
-    { id: 'repellent', text: 'Репеллент от насекомых' },
-    { id: 'map', text: 'Бумажная карта местности' },
-    { id: 'firstaid', text: 'Аптечка' }
-  ],
-  city: [
-    { id: 'water', text: 'Бутылка воды' },
-    { id: 'charger', text: 'Павербанк для телефона' },
-    { id: 'firstaid', text: 'Аптечка' }
-  ],
-  industrial: [
-    { id: 'mask', text: 'Респиратор / маска' },
-    { id: 'gloves', text: 'Защитные перчатки' },
-    { id: 'firstaid', text: 'Аптечка' },
-    { id: 'water', text: 'Запас воды' }
-  ]
-};
-
+// --- ЧЕК-ЛИСТ (Безопасный DOM) ---
 let currentChecklistState = {};
 
 function renderChecklist() {
@@ -36,7 +16,6 @@ function renderChecklist() {
   if (!condSelect) return;
   
   let cond = condSelect.value;
-  // Защита: если значение пустое или неизвестное, принудительно ставим 'forest'
   if (!cond || !CHECKLIST_RULES[cond]) {
     cond = 'forest';
     condSelect.value = 'forest';
@@ -44,32 +23,48 @@ function renderChecklist() {
 
   const items = CHECKLIST_RULES[cond] || [];
   const container = document.getElementById('checklist');
-  if (!container) return; // Защита, если вдруг HTML не обновился
+  if (!container) return; 
   
-  container.innerHTML = '';
+  container.innerHTML = ''; // Очищаем контейнер
   
   items.forEach(item => {
     const isChecked = currentChecklistState[item.id] ? 'checked' : '';
-    container.insertAdjacentHTML('beforeend', `
-      <div style="margin-bottom: 8px;">
-        <label>
-          <input type="checkbox" data-id="${item.id}" ${isChecked}>
-          ${item.text}
-        </label>
-      </div>
-    `);
-  });
+    
+    // Безопасное создание элементов вместо innerHTML
+    const wrapper = document.createElement('div');
+    wrapper.style.marginBottom = '8px';
 
-  container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-    cb.addEventListener('change', (e) => {
+    const label = document.createElement('label');
+    label.style.cursor = 'pointer';
+    
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.dataset.id = item.id;
+    checkbox.checked = !!currentChecklistState[item.id];
+    
+    checkbox.addEventListener('change', (e) => {
       currentChecklistState[e.target.dataset.id] = e.target.checked;
     });
+
+    const text = document.createTextNode(` ${item.text} `);
+    
+    // Добавляем источник
+    const sourceSpan = document.createElement('span');
+    sourceSpan.style.fontSize = '0.8em';
+    sourceSpan.style.color = '#666';
+    sourceSpan.textContent = `(Источник: ${item.source})`;
+
+    label.appendChild(checkbox);
+    label.appendChild(text);
+    label.appendChild(sourceSpan);
+    wrapper.appendChild(label);
+    container.appendChild(wrapper);
   });
 }
 
 document.getElementById('plan-conditions').addEventListener('change', renderChecklist);
 
-// --- СОХРАНЕНИЕ ПЛАНА ---
+// --- СОХРАНЕНИЕ, СПИСОК И УДАЛЕНИЕ ПЛАНОВ ---
 const STORAGE_KEY = 'safetyPlans';
 let currentPlanId = localStorage.getItem('lastOpenedPlanId') || null;
 
@@ -86,6 +81,73 @@ function generateId() {
     : 'plan-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 }
 
+// Отрисовка списка сохраненных планов
+function renderSavedPlans() {
+  const list = document.getElementById('saved-plans-list');
+  if (!list) return;
+  list.innerHTML = ''; // Очищаем
+
+  const plans = loadPlans();
+  if (plans.length === 0) {
+    list.textContent = 'Нет сохранённых планов.';
+    return;
+  }
+
+  const ul = document.createElement('ul');
+  ul.style.listStyle = 'none';
+  ul.style.padding = '0';
+
+  plans.forEach(plan => {
+    const li = document.createElement('li');
+    li.style.display = 'flex';
+    li.style.justifyContent = 'space-between';
+    li.style.alignItems = 'center';
+    li.style.padding = '8px';
+    li.style.borderBottom = '1px solid #eee';
+
+    const titleSpan = document.createElement('span');
+    // Используем textContent для безопасности!
+    titleSpan.textContent = `${plan.name} (${plan.date || 'без даты'})`;
+    
+    const btnGroup = document.createElement('div');
+
+    const openBtn = document.createElement('button');
+    openBtn.textContent = 'Открыть';
+    openBtn.style.marginRight = '5px';
+    openBtn.onclick = () => openPlan(plan.id);
+
+    const delBtn = document.createElement('button');
+    delBtn.textContent = 'Удалить';
+    delBtn.style.color = 'red';
+    delBtn.onclick = () => deletePlan(plan.id, plan.name);
+
+    btnGroup.appendChild(openBtn);
+    btnGroup.appendChild(delBtn);
+    li.appendChild(titleSpan);
+    li.appendChild(btnGroup);
+    ul.appendChild(li);
+  });
+  list.appendChild(ul);
+}
+
+// Функция удаления
+function deletePlan(id, name) {
+  if (!confirm(`Удалить план "${name}"?`)) return;
+  let plans = loadPlans();
+  plans = plans.filter(p => p.id !== id);
+  savePlans(plans);
+  
+  if (currentPlanId === id) {
+    // Если удалили открытый план, создаем новый
+    document.getElementById('plan-form').reset();
+    currentPlanId = null;
+    currentChecklistState = {};
+    localStorage.removeItem('lastOpenedPlanId');
+    renderChecklist();
+  }
+  renderSavedPlans();
+}
+
 document.getElementById('save-plan').addEventListener('click', () => {
   const plan = {
     id: currentPlanId || generateId(),
@@ -98,6 +160,11 @@ document.getElementById('save-plan').addEventListener('click', () => {
     updatedAt: new Date().toISOString()
   };
 
+  if(!plan.name || !plan.date) {
+    alert('Заполните название и дату!');
+    return;
+  }
+
   const plans = loadPlans();
   const idx = plans.findIndex(p => p.id === plan.id);
   if (idx >= 0) plans[idx] = plan;
@@ -108,17 +175,13 @@ document.getElementById('save-plan').addEventListener('click', () => {
   localStorage.setItem('lastOpenedPlanId', plan.id);
   
   alert('План успешно сохранён!');
+  renderSavedPlans();
   updateWeather(plan.location); 
 });
 
 function openPlan(id) {
   const plan = loadPlans().find(p => p.id === id);
-  if (!plan) {
-    localStorage.removeItem('lastOpenedPlanId');
-    currentPlanId = null;
-    renderChecklist(); 
-    return;
-  }
+  if (!plan) return;
   
   currentPlanId = plan.id;
   document.getElementById('plan-name').value = plan.name || '';
@@ -126,7 +189,6 @@ function openPlan(id) {
   document.getElementById('plan-date').value = plan.date || '';
   document.getElementById('plan-work').value = plan.work || 'research';
   
-  // Защита для выпадающего списка
   let cond = plan.conditions;
   if (!cond || !CHECKLIST_RULES[cond]) cond = 'forest';
   document.getElementById('plan-conditions').value = cond;
@@ -142,39 +204,58 @@ async function updateWeather(cityName) {
   if (!weatherDiv) return;
 
   if (!cityName) {
-    weatherDiv.innerHTML = '<p>Укажите локацию в плане, чтобы увидеть погоду.</p>';
+    weatherDiv.textContent = 'Укажите локацию в плане, чтобы увидеть погоду.';
     return;
   }
 
-  weatherDiv.innerHTML = '<p>Загрузка погоды...</p>';
+  weatherDiv.textContent = 'Загрузка погоды...';
 
   try {
     const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=ru`);
     const geoData = await geoRes.json();
 
     if (!geoData.results || geoData.results.length === 0) {
-      weatherDiv.innerHTML = `<p>Город "${cityName}" не найден. Проверьте написание.</p>`;
+      weatherDiv.textContent = `Город "${cityName}" не найден.`;
       return;
     }
 
     const lat = geoData.results[0].latitude;
     const lon = geoData.results[0].longitude;
     const weatherRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,weather_code`);
+    
+    if(!weatherRes.ok) throw new Error("Ошибка сервера");
+    
     const weatherData = await weatherRes.json();
     const current = weatherData.current;
     const timeNow = new Date().toLocaleTimeString('ru-RU');
 
-    weatherDiv.innerHTML = `
-      <h3>Погода в локации: ${geoData.results[0].name}</h3>
-      <ul>
-        <li><b>Температура:</b> ${current.temperature_2m} °C</li>
-        <li><b>Скорость ветра:</b> ${current.wind_speed_10m} км/ч</li>
-      </ul>
-      <p><small><i>Данные актуальны на момент запроса: ${timeNow}</i></small></p>
-      <p style="color: #666; font-size: 0.9em;">⚠️ Если в воздухе чувствуется дым или гарь — откройте вкладку «Источники» и воспользуйтесь памяткой.</p>
-    `;
+    // Безопасный вывод через textContent
+    weatherDiv.innerHTML = ''; // Очищаем
+    const h3 = document.createElement('h3');
+    h3.textContent = `Погода в локации: ${geoData.results[0].name}`;
+    
+    const ul = document.createElement('ul');
+    const li1 = document.createElement('li');
+    li1.textContent = `Температура: ${current.temperature_2m} °C`;
+    const li2 = document.createElement('li');
+    li2.textContent = `Скорость ветра: ${current.wind_speed_10m} км/ч`;
+    ul.appendChild(li1); ul.appendChild(li2);
+    
+    const p1 = document.createElement('p');
+    p1.innerHTML = `<small><i>Данные актуальны на момент запроса: ${timeNow}</i></small>`;
+    
+    const p2 = document.createElement('p');
+    p2.style.color = '#666';
+    p2.style.fontSize = '0.9em';
+    p2.textContent = '⚠️ Если в воздухе чувствуется дым или гарь — откройте вкладку «Источники».';
+
+    weatherDiv.appendChild(h3);
+    weatherDiv.appendChild(ul);
+    weatherDiv.appendChild(p1);
+    weatherDiv.appendChild(p2);
+
   } catch (error) {
-    weatherDiv.innerHTML = '<p style="color: red;">Ошибка при загрузке погоды. Проверьте интернет.</p>';
+    weatherDiv.textContent = 'Ошибка при загрузке погоды. Проверьте интернет.';
   }
 }
 
@@ -186,37 +267,25 @@ document.getElementById('print-report').addEventListener('click', () => {
   const cond = plan.conditions || 'forest';
   const items = CHECKLIST_RULES[cond] || [];
   
-  const checklistHTML = items.map(i => {
+  let checklistHTML = '';
+  items.forEach(i => {
     const done = plan.checklist?.[i.id] ? '✅' : '❌';
-    return `<li style="margin-bottom: 5px;">${done} ${i.text}</li>`;
-  }).join('');
+    checklistHTML += `<li style="margin-bottom: 5px;">${done} ${i.text} <i>(${i.source})</i></li>`;
+  });
 
   const report = `
     <html>
-      <head>
-        <title>Отчёт по безопасности</title>
-        <style>body { font-family: sans-serif; padding: 20px; line-height: 1.5; }</style>
-      </head>
+      <head><title>Отчёт</title><style>body{font-family:sans-serif;padding:20px;line-height:1.5}</style></head>
       <body>
         <h1>Отчёт по плану: ${plan.name}</h1>
         <hr>
         <p><b>Локация:</b> ${plan.location}</p>
         <p><b>Дата:</b> ${plan.date}</p>
-        <p><b>Тип работ:</b> ${plan.work}</p>
         <p><b>Условия:</b> ${cond}</p>
-        
         <h2>Чек-лист подготовки</h2>
         <ul>${checklistHTML}</ul>
-        
-        <h2>Источники</h2>
-        <ul>
-          <li>Open-Meteo API (проверено: ${new Date().toLocaleDateString('ru-RU')})</li>
-          <li>МЧС России — mchs.gov.ru</li>
-          <li>Роспотребнадзор — rospotrebnadzor.ru</li>
-        </ul>
-        
-        <h2>Ограничения</h2>
-        <p><i>Приложение не заменяет официальные инструкции и не выдаёт разрешение на работы. Данные носят рекомендательный характер.</i></p>
+        <h2>Источники и ограничения</h2>
+        <p><i>Приложение не заменяет официальные инструкции. Данные носят рекомендательный характер.</i></p>
       </body>
     </html>
   `;
@@ -227,30 +296,26 @@ document.getElementById('print-report').addEventListener('click', () => {
   w.print();
 });
 
+// --- КНОПКА "ПОДЕЛИТЬСЯ" ---
+document.getElementById('share-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('share-btn');
+    try {
+        await navigator.clipboard.writeText(window.location.href);
+        btn.classList.add('success');
+        btn.innerText = '✅ Скопировано!';
+        setTimeout(() => {
+            btn.classList.remove('success');
+            btn.innerText = '🔗 Поделиться';
+        }, 2000);
+    } catch (err) {
+        alert('Не удалось скопировать ссылку.');
+    }
+});
+
 // При загрузке страницы
 if (currentPlanId) {
   openPlan(currentPlanId);
 } else {
   renderChecklist();
 }
-// --- КНОПКА "ПОДЕЛИТЬСЯ" ---
-document.getElementById('share-btn').addEventListener('click', async () => {
-    const btn = document.getElementById('share-btn');
-    const url = window.location.href;
-
-    try {
-        // Копируем ссылку в буфер обмена
-        await navigator.clipboard.writeText(url);
-        
-        // Меняем вид кнопки на 2 секунды
-        btn.classList.add('success');
-        btn.innerText = '✅ Скопировано!';
-        
-        setTimeout(() => {
-            btn.classList.remove('success');
-            btn.innerText = '🔗 Поделиться';
-        }, 2000);
-    } catch (err) {
-        alert('Не удалось скопировать ссылку. Скопируйте её вручную: ' + url);
-    }
-});
+renderSavedPlans(); // Отрисовываем список сохранённых
